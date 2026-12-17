@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function linkDoc(owner) { return /databases/$(database)/documents/portal/$(request.auth.uid)/links/$(owner); }
+    function hasLinkTo(owner) { return exists(linkDoc(owner)); }
+    // id = owner + '_' + sid  (الطالب مربوط بهاد المدرّس وهاد السجل)
+    function isMyDoc(id) {
+      let owner = id.split('_')[0];
+      return hasLinkTo(owner) && id == owner + '_' + get(linkDoc(owner)).data.sid;
+    }
+
+    // المدرّس: بياناته الخاصة (الطلاب، التقييمات، الإعدادات...)
+    match /users/{uid}/{document=**} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // فهرس: أي مدرّسين ضايفين هاد الرقم الجامعي (عشان الطالب ينربط تلقائيًا)
+    match /byBu/{bu}/owners/{owner} {
+      allow get, list: if signedIn();
+      allow create, update, delete: if signedIn() && request.auth.uid == owner;
+    }
+
+    // الرقم الجامعي عند كل مدرّس (المفتاح: كود المدرّس + _ + الرقم الجامعي)
+    match /roster/{key} {
+      allow get: if signedIn();
+      allow list: if signedIn() && resource.data.owner == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.owner == request.auth.uid;
+      allow update: if signedIn() && (
+        resource.data.owner == request.auth.uid ||
+        (resource.data.get('claimedBy', null) == null
+          && request.resource.data.claimedBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy', 'claimedAt', 'claimName', 'claimEmail', 'linked']))
+        ||
+        (resource.data.get('claimedBy', null) == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimEmail'])));
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+    }
+
+    // علامة إن الحساب حساب طالب (مرة وحدة وقت التسجيل)
+    match /portal/{studentUid} {
+      allow get: if signedIn() && request.auth.uid == studentUid;
+      allow create: if signedIn() && request.auth.uid == studentUid
+        && request.resource.data.keys().hasOnly(['role', 'name', 'bu']);
+      allow delete: if signedIn() && (request.auth.uid == studentUid || resource.data.get('owner', null) == request.auth.uid);
+
+      // وصلات الطالب بمدرّسيه (ممكن أكثر من مدرّس)
+      match /links/{owner} {
+        allow get, list: if signedIn() && request.auth.uid == studentUid;
+        allow create, update: if signedIn() && request.resource.data.owner == owner
+          && (request.auth.uid == studentUid || request.auth.uid == owner)
+          && request.resource.data.keys().hasOnly(['owner', 'sid', 'bu', 'name'])
+          && get(/databases/$(database)/documents/roster/$(owner + '_' + request.resource.data.bu)).data.claimedBy == studentUid
+          && get(/databases/$(database)/documents/roster/$(owner + '_' + request.resource.data.bu)).data.owner == owner
+          && get(/databases/$(database)/documents/roster/$(owner + '_' + request.resource.data.bu)).data.sid == request.resource.data.sid;
+        allow delete: if signedIn() && (request.auth.uid == owner || request.auth.uid == studentUid);
+      }
+    }
+
+    // بيانات الطالب الشخصية (الطالب فقط)
+    match /profiles/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // الأوراق المطلوبة (المدرّس يكتب، طلابه المرتبطين يقرؤون)
+    match /courses/{owner} {
+      allow write: if signedIn() && request.auth.uid == owner;
+      allow get: if signedIn() && (request.auth.uid == owner || hasLinkTo(owner));
+    }
+
+    // تسليمات الطالب (الطالب يكتب، المدرّس يقرأ)
+    match /submissions/{id} {
+      allow get: if signedIn() && (isMyDoc(id) || resource.data.owner == request.auth.uid);
+      allow list: if signedIn() && resource.data.owner == request.auth.uid;
+      allow create, update: if signedIn() && isMyDoc(id)
+        && request.resource.data.owner == id.split('_')[0]
+        && request.resource.data.sid == get(linkDoc(id.split('_')[0])).data.sid;
+    }
+
+    // علامات وملاحظات المدرّس للطالب (المدرّس يكتب، الطالب يقرأ)
+    match /reviews/{id} {
+      allow get: if signedIn() && (isMyDoc(id) || resource.data.owner == request.auth.uid);
+      allow list: if signedIn() && resource.data.owner == request.auth.uid;
+      allow create, update: if signedIn() && request.resource.data.owner == request.auth.uid
+        && (resource == null || resource.data.owner == request.auth.uid);
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+    }
+  }
+}
