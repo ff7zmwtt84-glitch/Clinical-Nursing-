@@ -616,8 +616,14 @@ const hashStr = t => { let h = 5381; for (const c of String(t)) h = ((h << 5) + 
 const buKey = b => String(b || '').trim().replace(/\s+/g, '').replace(/[\/.#$\[\]]/g, '-');
 const reqDocs = () => (st.settings.requiredDocs || []).map(d => { const o = typeof d === 'string' ? { name: d, max: null } : d; return { ...o, id: o.id || 'r' + hashStr(o.name), mode: o.mode || 'both', info: o.info || '', due: o.due || '', fields: o.fields || [] }; });
 let FS = null, startSessionFn = null;
-// رابط موقعك على Netlify (مثلًا 'https://xxxx.netlify.app'). اتركه فاضي إذا الصفحة مفتوحة من نفس الموقع.
-const ADMIN_API = 'https://clincal-atef.netlify.app';
+// Set the deployed Netlify site URL here when the frontend is hosted on GitHub Pages.
+// Leave blank only when the frontend and Netlify Functions share the same origin.
+const ADMIN_API = '';
+const adminApiBase = () => {
+  const configured = ADMIN_API.trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  return location.hostname.endsWith('.github.io') ? '' : location.origin;
+};
 const c0 = s => { const t = st.cet?.[s.id]?.updatedAt; return t ? new Date(t).toISOString().slice(0, 10) : today(); };
 const isCetDoc = name => /^evaluation$/i.test(String(name || '').trim());
 function cetAuto(s, relOnly) { const c = s && st.cet?.[s.id]; if (!c) return null; const r = ['mid', 'fin'].filter(k => !relOnly || c.rel?.[k]).map(k => { const v = Object.values(c[k] || {}).filter(n => typeof n === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / CET_DIV : null; }).filter(n => n != null); if (!r.length) return null; return { score: Math.round(r.reduce((a, b) => a + b, 0) / r.length * 100) / 100, parts: r.length }; }
@@ -2346,8 +2352,8 @@ document.addEventListener('click', async ev => {
       if (!body.email && !body.password) { toast('ما غيّرت أي شي'); break; }
       if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) { toast('الإيميل مش مكتوب صح'); break; }
       if (body.password && body.password.length < 6) { toast('كلمة السر لازم 6 أحرف على الأقل'); break; }
-      const base = (ADMIN_API || (/^https?:$/.test(location.protocol) ? location.origin : '')).replace(/\/$/, '');
-      if (!base) { toast('حط رابط موقعك على Netlify بالثابت ADMIN_API بأول الملف'); break; }
+      const base = adminApiBase();
+      if (!base) { toast('عيّن رابط موقع Netlify بالثابت ADMIN_API بأول الملف'); break; }
       st.admBusy = b; render();
       try {
         const tok = await firebase.auth().currentUser.getIdToken();
@@ -2372,8 +2378,8 @@ document.addEventListener('click', async ev => {
     case 'adm-del': {
       const x = st.adm.students.find(r => r.uid === b); if (!x) break;
       if (st.confirm !== 'del-' + b) { st.confirm = 'del-' + b; render(); clearTimeout(arm.t); arm.t = setTimeout(() => { if (st.confirm === 'del-' + b) { st.confirm = null; render(); } }, 4000); break; }
-      const base = (ADMIN_API || (/^https?:$/.test(location.protocol) ? location.origin : '')).replace(/\/$/, '');
-      if (!base) { st.confirm = null; toast('حط رابط موقعك على Netlify بالثابت ADMIN_API بأول الملف'); render(); break; }
+      const base = adminApiBase();
+      if (!base) { st.confirm = null; toast('عيّن رابط موقع Netlify بالثابت ADMIN_API بأول الملف'); render(); break; }
       st.confirm = null; st.admBusy = b; render();
       try {
         const tok = await firebase.auth().currentUser.getIdToken();
@@ -2439,14 +2445,14 @@ document.addEventListener('click', async ev => {
       let body;
       if (isLog(d)) { const offs = rubOffsets(def); const ans = sub?.answers || []; body = { title: d.name + ' — ' + def.title, items: def.items.map((it, k) => ({ id: it.id, title: it.t, pts: it.pts, answer: ans.slice(offs[k][0], offs[k][0] + offs[k][1]).filter(Boolean).join('\n') })), files: [] }; }
       else { const files = linksOf(sub); if (!files.length) { toast('ما في ملفات مرفوعة من الطالب لهاد المتطلب'); break; } body = { title: d.name + ' — ' + def.title, items: def.items.map(it => ({ id: it.id, title: it.t, pts: it.pts })), files }; }
-      const base = (ADMIN_API || (/^https?:$/.test(location.protocol) ? location.origin : '')).replace(/\/$/, ''); if (!base) { toast('حط رابط موقعك بالثابت ADMIN_API'); break; }
+      const base = adminApiBase(); if (!base) { toast('عيّن رابط موقع Netlify بالثابت ADMIN_API بأول الملف'); break; }
       st.aiBusy = d.id; render();
       try {
         const tok = await firebase.auth().currentUser.getIdToken();
         const res = await fetchT(base + '/.netlify/functions/ai-grade', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
         const j = await res.json().catch(() => ({})); if (!res.ok) throw j;
         st.aiSug = { ...(st.aiSug || {}), [s.id + "|" + d.id]: j }; toast('جاهز — راجع الاقتراحات');
-      } catch (e) { const M = { 'no-ai-key': 'ما انضاف مفتاح ANTHROPIC_API_KEY بإعدادات Netlify.', 'unauthorized': 'سجّل دخول من جديد.', 'not-instructor': 'الميزة للمدرّسين فقط.', 'ai-failed': 'خدمة الذكاء الاصطناعي رفضت الطلب' + (e && e.detail ? ': ' + e.detail : ''), 'server': (e && e.detail) || 'خطأ بالسيرفر', 'no-content': 'ما في محتوى للتصحيح.' }; toast((e && M[e.error]) || (e && e.message) || 'ما قدرت أوصل للسيرفر. تأكد من نشر الـ function.'); }
+      } catch (e) { const M = { 'no-ai-key': 'ما انضاف مفتاح ANTHROPIC_API_KEY بإعدادات Netlify.', 'unauthorized': 'سجّل دخول من جديد.', 'not-instructor': 'الميزة للمدرّسين فقط.', 'ai-failed': 'خدمة الذكاء الاصطناعي رفضت الطلب' + (e && e.detail ? ': ' + e.detail : ''), 'server': (e && e.detail) || 'خطأ بالسيرفر', 'no-content': 'ما في محتوى للتصحيح.' }; toast((e && M[e.error]) || (e instanceof TypeError ? 'تعذّر الاتصال بخدمة التصحيح. تحقق من ADMIN_API ونشر Netlify Function.' : (e && e.message) || 'ما قدرت أوصل للسيرفر. تأكد من نشر الـ function.')); }
       st.aiBusy = null; render(); break; }
     case 'ai-apply': { const d = reqDocs()[Number(b)]; const s = st.students[st.sid]; const sg = d && st.aiSug && st.aiSug[s.id + "|" + d.id]; if (!d || !s || !sg) break; const def = rubFor(d, subOf(s.id, d.id)); if (!def) break;
       const prev = docOf(s, d.name) || { date: today(), score: null }; const rub = { ...(prev.rub || {}) }; sg.grades.forEach(g => { if (def.items.some(x => x.id === g.id)) rub[g.id] = g.score; });
