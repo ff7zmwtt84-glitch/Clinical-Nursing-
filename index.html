@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="التقييم السريري">
+<meta name="apple-mobile-web-app-title" content="Clinical Study">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#4f46e5">
-<title>سجل التقييم السريري</title>
+<title>Clinical Study | سجل التقييم السريري</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -616,14 +616,8 @@ const hashStr = t => { let h = 5381; for (const c of String(t)) h = ((h << 5) + 
 const buKey = b => String(b || '').trim().replace(/\s+/g, '').replace(/[\/.#$\[\]]/g, '-');
 const reqDocs = () => (st.settings.requiredDocs || []).map(d => { const o = typeof d === 'string' ? { name: d, max: null } : d; return { ...o, id: o.id || 'r' + hashStr(o.name), mode: o.mode || 'both', info: o.info || '', due: o.due || '', fields: o.fields || [] }; });
 let FS = null, startSessionFn = null;
-// Set the deployed Netlify site URL here when the frontend is hosted on GitHub Pages.
-// Leave blank only when the frontend and Netlify Functions share the same origin.
-const ADMIN_API = '';
-const adminApiBase = () => {
-  const configured = ADMIN_API.trim().replace(/\/+$/, '');
-  if (configured) return configured;
-  return location.hostname.endsWith('.github.io') ? '' : location.origin;
-};
+const FUNCTIONS_REGION = 'us-central1';
+const ADMIN_API = `https://${FUNCTIONS_REGION}-${FIREBASE_CONFIG.projectId}.cloudfunctions.net`;
 const c0 = s => { const t = st.cet?.[s.id]?.updatedAt; return t ? new Date(t).toISOString().slice(0, 10) : today(); };
 const isCetDoc = name => /^evaluation$/i.test(String(name || '').trim());
 function cetAuto(s, relOnly) { const c = s && st.cet?.[s.id]; if (!c) return null; const r = ['mid', 'fin'].filter(k => !relOnly || c.rel?.[k]).map(k => { const v = Object.values(c[k] || {}).filter(n => typeof n === 'number'); return v.length ? v.reduce((a, b) => a + b, 0) / CET_DIV : null; }).filter(n => n != null); if (!r.length) return null; return { score: Math.round(r.reduce((a, b) => a + b, 0) / r.length * 100) / 100, parts: r.length }; }
@@ -1758,7 +1752,7 @@ function portalPanel() {
   return `<div class="panel" style="padding:14px;display:flex;flex-direction:column;gap:10px">
     ${st.portalErr ? '<div class="note-box" style="color:var(--bad)">⚠ Firebase رفض الوصول للمجموعات الجديدة. انشر القواعد الجديدة (Firestore ← Rules ← Publish) وحدّث الصفحة.</div>' : ''}
     <div class="stats"><div class="stat"><div class="k">الطلاب</div><div class="v">${all.length}</div></div><div class="stat"><div class="k">عندهم رقم جامعي</div><div class="v">${withBu.length}</div></div><div class="stat"><div class="k">حسابات مرتبطة</div><div class="v">${linked}</div></div></div>
-    <p style="margin:0;color:var(--ink-2);font-size:14px">1) تأكد إن كل طالب إله رقم جامعي. 2) انشر الصفحة على رابط (مثلاً Netlify) وأعطِ الطلاب الرابط. 3) الطالب بيختار «حساب طالب جديد» ويكتب رقمه الجامعي. 4) أي ورقة بتضيفها من «الأوراق المطلوبة» بتظهر له، وبيسلّمها بنموذج أو برابط Drive.</p>
+    <p style="margin:0;color:var(--ink-2);font-size:14px">1) تأكد إن كل طالب إله رقم جامعي. 2) انشر الصفحة على GitHub Pages وأعطِ الطلاب الرابط. 3) الطالب بيختار «حساب طالب جديد» ويكتب رقمه الجامعي. 4) أي ورقة بتضيفها من «الأوراق المطلوبة» بتظهر له، وبيسلّمها بنموذج أو برابط Drive.</p>
     ${all.length - withBu.length ? `<div class="meta" style="color:var(--warn)">${all.length - withBu.length} طالب بدون رقم جامعي، ما رح يقدروا يسجّلوا.</div>` : ''}</div>`;
 }
 function settingsView() {
@@ -2352,18 +2346,18 @@ document.addEventListener('click', async ev => {
       if (!body.email && !body.password) { toast('ما غيّرت أي شي'); break; }
       if (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)) { toast('الإيميل مش مكتوب صح'); break; }
       if (body.password && body.password.length < 6) { toast('كلمة السر لازم 6 أحرف على الأقل'); break; }
-      const base = adminApiBase();
-      if (!base) { toast('عيّن رابط موقع Netlify بالثابت ADMIN_API بأول الملف'); break; }
+      const base = ADMIN_API;
+      if (!base) { toast('خدمة Firebase غير مهيأة'); break; }
       st.admBusy = b; render();
       try {
         const tok = await firebase.auth().currentUser.getIdToken();
-        const res = await fetch(base + '/.netlify/functions/admin-user', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
+        const res = await fetch(base + '/adminUser', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
         const j = await res.json().catch(() => ({})); if (!res.ok) throw j;
         st.admLast = { uid: b, pw: body.password || '' }; st.admEdit = null; st.admNe = undefined; st.admNp = '';
         if (body.email) { const t = st.adm.students.find(r => r.uid === b); if (t) t.email = body.email; }
       } catch (e) {
         const M = { 'auth/email-already-exists': 'هاد الإيميل مستخدم عند حساب ثاني.', 'auth/invalid-email': 'الإيميل مش مكتوب صح.', 'auth/user-not-found': 'ما لقيت هاد الحساب بـ Authentication.', 'auth/invalid-password': 'كلمة السر مش مقبولة.', 'not-admin': 'حسابك مش مسجّل كأدمن.', unauthorized: 'انتهت الجلسة، سجّل خروج وادخل من جديد.' };
-        toast(M[e && e.error] || (e instanceof TypeError || !e || !e.error ? 'ما قدرت أوصل للسيرفر. تأكد من ADMIN_API ونشر الـ function.' : 'ما انحفظ: ' + e.error));
+        toast(M[e && e.error] || (e instanceof TypeError || !e || !e.error ? 'ما قدرت أوصل إلى Firebase Functions. تأكد من النشر.' : 'ما انحفظ: ' + e.error));
       }
       st.admBusy = null; render(); break; }
     case 'adm-saveem': {
@@ -2378,18 +2372,18 @@ document.addEventListener('click', async ev => {
     case 'adm-del': {
       const x = st.adm.students.find(r => r.uid === b); if (!x) break;
       if (st.confirm !== 'del-' + b) { st.confirm = 'del-' + b; render(); clearTimeout(arm.t); arm.t = setTimeout(() => { if (st.confirm === 'del-' + b) { st.confirm = null; render(); } }, 4000); break; }
-      const base = adminApiBase();
-      if (!base) { st.confirm = null; toast('عيّن رابط موقع Netlify بالثابت ADMIN_API بأول الملف'); render(); break; }
+      const base = ADMIN_API;
+      if (!base) { st.confirm = null; toast('خدمة Firebase غير مهيأة'); render(); break; }
       st.confirm = null; st.admBusy = b; render();
       try {
         const tok = await firebase.auth().currentUser.getIdToken();
-        const res = await fetch(base + '/.netlify/functions/admin-user', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify({ uid: b, action: 'delete' }) });
+        const res = await fetch(base + '/adminUser', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify({ uid: b, action: 'delete' }) });
         const j = await res.json().catch(() => ({})); if (!res.ok) throw j;
         if (st.admEdit === b) st.admEdit = null;
         toast('انحذف الطالب ✓');
       } catch (e) {
         const M = { 'not-admin': 'حسابك مش مسجّل كأدمن.', unauthorized: 'انتهت الجلسة، سجّل خروج وادخل من جديد.', self: 'ما بتقدر تحذف حسابك.', 'is-admin': 'هاد حساب أدمن، ما بينحذف من هون.' };
-        toast(M[e && e.error] || (e instanceof TypeError || !e || !e.error ? 'ما قدرت أوصل للسيرفر. تأكد من ADMIN_API ونشر الـ function.' : 'ما انحذف: ' + e.error));
+        toast(M[e && e.error] || (e instanceof TypeError || !e || !e.error ? 'ما قدرت أوصل إلى Firebase Functions. تأكد من النشر.' : 'ما انحذف: ' + e.error));
       }
       st.admBusy = null; render(); break; }
     case 'adm-tab': st.admTab = b; st.confirm = null; render(); break;
@@ -2445,14 +2439,14 @@ document.addEventListener('click', async ev => {
       let body;
       if (isLog(d)) { const offs = rubOffsets(def); const ans = sub?.answers || []; body = { title: d.name + ' — ' + def.title, items: def.items.map((it, k) => ({ id: it.id, title: it.t, pts: it.pts, answer: ans.slice(offs[k][0], offs[k][0] + offs[k][1]).filter(Boolean).join('\n') })), files: [] }; }
       else { const files = linksOf(sub); if (!files.length) { toast('ما في ملفات مرفوعة من الطالب لهاد المتطلب'); break; } body = { title: d.name + ' — ' + def.title, items: def.items.map(it => ({ id: it.id, title: it.t, pts: it.pts })), files }; }
-      const base = adminApiBase(); if (!base) { toast('عيّن رابط موقع Netlify بالثابت ADMIN_API بأول الملف'); break; }
+      const base = ADMIN_API; if (!base) { toast('خدمة Firebase غير مهيأة'); break; }
       st.aiBusy = d.id; render();
       try {
         const tok = await firebase.auth().currentUser.getIdToken();
-        const res = await fetchT(base + '/.netlify/functions/ai-grade', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
+        const res = await fetchT(base + '/aiGrade', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
         const j = await res.json().catch(() => ({})); if (!res.ok) throw j;
         st.aiSug = { ...(st.aiSug || {}), [s.id + "|" + d.id]: j }; toast('جاهز — راجع الاقتراحات');
-      } catch (e) { const M = { 'no-ai-key': 'ما انضاف مفتاح ANTHROPIC_API_KEY بإعدادات Netlify.', 'unauthorized': 'سجّل دخول من جديد.', 'not-instructor': 'الميزة للمدرّسين فقط.', 'ai-failed': 'خدمة الذكاء الاصطناعي رفضت الطلب' + (e && e.detail ? ': ' + e.detail : ''), 'server': (e && e.detail) || 'خطأ بالسيرفر', 'no-content': 'ما في محتوى للتصحيح.' }; toast((e && M[e.error]) || (e instanceof TypeError ? 'تعذّر الاتصال بخدمة التصحيح. تحقق من ADMIN_API ونشر Netlify Function.' : (e && e.message) || 'ما قدرت أوصل للسيرفر. تأكد من نشر الـ function.')); }
+      } catch (e) { const M = { 'no-ai-key': 'ما أُعدّ مفتاح ANTHROPIC_API_KEY في Firebase Functions.', 'unauthorized': 'سجّل دخول من جديد.', 'not-instructor': 'الميزة للمدرّسين فقط.', 'ai-failed': 'خدمة الذكاء الاصطناعي رفضت الطلب' + (e && e.detail ? ': ' + e.detail : ''), 'server': (e && e.detail) || 'خطأ بالسيرفر', 'no-content': 'ما في محتوى للتصحيح.' }; toast((e && M[e.error]) || (e instanceof TypeError ? 'تعذّر الاتصال بخدمة التصحيح. تحقق من نشر Firebase Function.' : (e && e.message) || 'ما قدرت أوصل إلى Firebase Functions.')); }
       st.aiBusy = null; render(); break; }
     case 'ai-apply': { const d = reqDocs()[Number(b)]; const s = st.students[st.sid]; const sg = d && st.aiSug && st.aiSug[s.id + "|" + d.id]; if (!d || !s || !sg) break; const def = rubFor(d, subOf(s.id, d.id)); if (!def) break;
       const prev = docOf(s, d.name) || { date: today(), score: null }; const rub = { ...(prev.rub || {}) }; sg.grades.forEach(g => { if (def.items.some(x => x.id === g.id)) rub[g.id] = g.score; });
