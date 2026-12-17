@@ -1278,8 +1278,10 @@ function rubPanel(s, d, i) {
   const offs = isLog(d) ? rubOffsets(def) : null;
   const rows = def.items.map((it, k) => { const ans = offs && sub.answers ? sub.answers.slice(offs[k][0], offs[k][0] + offs[k][1]).filter(Boolean).map(a => `<div dir="auto" style="white-space:pre-wrap;font-size:13px;line-height:1.6;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px">${esc(a)}</div>`).join('') : '';
     return `<div class="crit" style="display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:12px 14px"><div class="t" dir="auto" style="width:100%;text-align:start;font-weight:700;color:var(--accent);font-size:14px;border-bottom:1px solid var(--line);padding-bottom:5px"><span class="num" style="color:var(--muted)">${k + 1}.</span> ${esc(tx(it.t))} <span class="meta num" style="font-weight:500">(${it.pts})</span></div>${ans || (offs ? '<div class="meta">لم يكتب الطالب شيئًا هنا</div>' : '')}
+      ${(() => { const g = st.aiSug && st.aiSug[s.id + "|" + d.id] && st.aiSug[s.id + "|" + d.id].grades.find(x => x.id === it.id); return g ? `<div dir="auto" style="font-size:12.5px;line-height:1.6;background:var(--surface-2);border:1px dashed var(--accent);border-radius:8px;padding:6px 10px">🤖 اقتراح: <b class="num">${fmtN(g.score)}</b> / ${it.pts} — ${esc(g.reason)}</div>` : ''; })()}
       <div class="row" style="gap:6px"><input class="search num" style="width:78px;text-align:center;padding:8px" type="number" inputmode="decimal" min="0" max="${it.pts}" step="0.5" value="${rub[it.id] ?? ''}" data-change="rubscore" data-i="${i}" data-k="${it.id}" aria-label="${esc(it.t)}"><span class="num" style="color:var(--ink-2)">/ ${it.pts}</span></div></div>`; }).join('');
   return `<div class="note-box" style="margin:-4px 0 10px;padding:10px 12px"><div class="row" style="gap:8px;margin-bottom:6px"><b dir="auto">${esc(tx(def.title))}</b><span class="spacer"></span>${langBtn()}</div>${isLog(d) && sub?.logType ? `<div class="meta" style="margin-bottom:6px">النوع: ${esc(LOGS[sub.logType].label)}</div>` : ''}
+    ${(isCaseDoc(d) || isLog(d)) ? `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><button class="btn small" data-act="ai-run:${i}" ${st.aiBusy ? 'disabled' : ''}>${st.aiBusy === d.id ? '⏳ جاري التحليل…' : '🤖 اقتراح تصحيح بالذكاء الاصطناعي'}</button>${st.aiSug && st.aiSug[s.id + "|" + d.id] ? `<button class="btn small" data-act="ai-apply:${i}">✓ اعتماد الاقتراحات (تقدر تعدّلها بعدين)</button>` : ''}</div>${st.aiSug && st.aiSug[s.id + "|" + d.id] && st.aiSug[s.id + "|" + d.id].feedback ? `<div class="meta" dir="auto" style="margin-bottom:8px">🤖 ملاحظة مقترحة للطالب: ${esc(st.aiSug[s.id + "|" + d.id].feedback)}</div>` : ''}<div class="meta" style="margin-bottom:8px">الاقتراح من الذكاء الاصطناعي وقد يخطئ (خصوصًا بالخط اليدوي). العلامة النهائية قرارك.</div>` : ''}
     <div class="list">${rows}</div>
     <div class="panel" style="padding:8px 12px;margin-top:8px"><span class="num">المجموع <b>${fmtN(tot)}</b> / ${def.formMax} → العلامة <b>${typeof v?.score === 'number' ? fmtN(v.score) : '—'}</b> من ${fmtN(wmax)}</span></div>
     <div class="field" style="margin-top:8px"><label for="rc-${d.id}">تعليقات (Comments)</label><textarea id="rc-${d.id}" rows="2" dir="auto" data-change="rubc" data-i="${i}">${esc(v?.rubC || '')}</textarea></div></div>`;
@@ -2433,6 +2435,23 @@ document.addEventListener('click', async ev => {
       render();
       break;
     }
+    case 'ai-run': { const d = reqDocs()[Number(b)]; const s = st.students[st.sid]; if (!d || !s || st.aiBusy) break; const sub = subOf(s.id, d.id); const def = rubFor(d, sub); if (!def) break;
+      let body;
+      if (isLog(d)) { const offs = rubOffsets(def); const ans = sub?.answers || []; body = { title: d.name + ' — ' + def.title, items: def.items.map((it, k) => ({ id: it.id, title: it.t, pts: it.pts, answer: ans.slice(offs[k][0], offs[k][0] + offs[k][1]).filter(Boolean).join('\n') })), files: [] }; }
+      else { const files = linksOf(sub); if (!files.length) { toast('ما في ملفات مرفوعة من الطالب لهاد المتطلب'); break; } body = { title: d.name + ' — ' + def.title, items: def.items.map(it => ({ id: it.id, title: it.t, pts: it.pts })), files }; }
+      const base = (ADMIN_API || (/^https?:$/.test(location.protocol) ? location.origin : '')).replace(/\/$/, ''); if (!base) { toast('حط رابط موقعك بالثابت ADMIN_API'); break; }
+      st.aiBusy = d.id; render();
+      try {
+        const tok = await firebase.auth().currentUser.getIdToken();
+        const res = await fetchT(base + '/.netlify/functions/ai-grade', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tok }, body: JSON.stringify(body) });
+        const j = await res.json().catch(() => ({})); if (!res.ok) throw j;
+        st.aiSug = { ...(st.aiSug || {}), [s.id + "|" + d.id]: j }; toast('جاهز — راجع الاقتراحات');
+      } catch (e) { const M = { 'no-ai-key': 'ما انضاف مفتاح ANTHROPIC_API_KEY بإعدادات Netlify.', 'unauthorized': 'سجّل دخول من جديد.', 'not-instructor': 'الميزة للمدرّسين فقط.', 'ai-failed': 'خدمة الذكاء الاصطناعي رفضت الطلب' + (e && e.detail ? ': ' + e.detail : ''), 'server': (e && e.detail) || 'خطأ بالسيرفر', 'no-content': 'ما في محتوى للتصحيح.' }; toast((e && M[e.error]) || (e && e.message) || 'ما قدرت أوصل للسيرفر. تأكد من نشر الـ function.'); }
+      st.aiBusy = null; render(); break; }
+    case 'ai-apply': { const d = reqDocs()[Number(b)]; const s = st.students[st.sid]; const sg = d && st.aiSug && st.aiSug[s.id + "|" + d.id]; if (!d || !s || !sg) break; const def = rubFor(d, subOf(s.id, d.id)); if (!def) break;
+      const prev = docOf(s, d.name) || { date: today(), score: null }; const rub = { ...(prev.rub || {}) }; sg.grades.forEach(g => { if (def.items.some(x => x.id === g.id)) rub[g.id] = g.score; });
+      const wmax = d.max || def.weight; const score = Math.min(wmax, Math.round(rubTotal(rub) / def.formMax * wmax * 100) / 100);
+      const docs = { ...(s.docs || {}), [d.name]: { ...prev, date: prev.date || today(), score, rub, rubC: prev.rubC || sg.feedback || '' } }; const data = { ...s, docs }; delete data.id; write(refs.students.doc(s.id), data); toast('انحفظت العلامات — راجعها وعدّل'); break; }
     case 'rub-toggle': st.rubOpen = st.rubOpen === b ? null : b; render(); break;
     case 'toggle-doc': { const s = st.students[st.sid]; const name = reqDocs()[Number(b)]?.name; if (!name) break; if (docOf(s, name)?.auto) { toast('هاي العلامة تلقائية من تقييم CET'); break; } const docs = { ...(s.docs || {}) };
       if (docs[name]) delete docs[name]; else docs[name] = { date: today(), score: null }; const data = { ...s, docs }; delete data.id; write(refs.students.doc(s.id), data); break; }
