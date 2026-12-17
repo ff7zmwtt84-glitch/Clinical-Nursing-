@@ -4,7 +4,7 @@ Clinical Nursing Student Evaluation System
 
 ## GitHub Pages
 
-The site is served directly from the `main` branch root through GitHub Pages. The frontend is static and needs no Netlify deployment. Repository rename changes the project-page URL to `https://ff7zmwtt84-glitch.github.io/Clinical-Study/`; relative assets and the service worker work from that project path.
+The site is served directly from the `main` branch root through GitHub Pages. The URL is `https://ff7zmwtt84-glitch.github.io/Clinical-Study/`; relative assets and the service worker work from that project path.
 
 ## Firebase Functions
 
